@@ -97,19 +97,20 @@ def test_batch_map_to_pbc_cell_pure_batch():
 
 
 def test_batch_map_to_pbc_cell_mixed_batch():
-    """Test a mixed batch where the first item is remapped and the other two are left alone."""
-    position = torch.tensor([-0.5, 0.0, 0.0])
-    positions = torch.stack([position] * 3)
-    n_node = torch.Tensor([1, 1, 1]).long()
+    """Test a mixed batch where only periodic axes are remapped (the last item is a slab)."""
+    position = torch.tensor([-0.5, 0.0, -0.5])
+    positions = torch.stack([position] * 4)
+    n_node = torch.Tensor([1, 1, 1, 1]).long()
 
     identity_cell = torch.eye(3)
     zero_cell = torch.zeros((3, 3))
-    unit_cells = torch.stack([identity_cell, identity_cell, zero_cell])
+    unit_cells = torch.stack([identity_cell, identity_cell, zero_cell, identity_cell])
     pbc = torch.tensor(
         [
             [True, True, True],
             [False, False, False],
             [False, False, False],
+            [True, True, False],
         ]
     )
     out = feat.batch_map_to_pbc_cell(positions=positions, cell=unit_cells, pbc=pbc, n_node=n_node)
@@ -117,9 +118,10 @@ def test_batch_map_to_pbc_cell_mixed_batch():
         out,
         torch.tensor(
             [
-                [0.5, 0.0, 0.0],
-                [-0.5, 0.0, 0.0],
-                [-0.5, 0.0, 0.0],
+                [0.5, 0.0, 0.5],
+                [-0.5, 0.0, -0.5],
+                [-0.5, 0.0, -0.5],
+                [0.5, 0.0, -0.5],
             ]
         ),
     )

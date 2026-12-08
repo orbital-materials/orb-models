@@ -149,7 +149,9 @@ def batch_map_to_pbc_cell(
 
     # Shape (batch_n_atoms, 3)
     lattice_coords = torch.linalg.solve(pbc_nodes_masked.transpose(1, 2), positions)
-    frac_coords = lattice_coords % 1.0
+    # only wrap along periodic axes, e.g. not along the surface normal of a slab
+    pbc_repeated = torch.repeat_interleave(pbc.expand(n_node.shape[0], 3), n_node, dim=0)
+    frac_coords = torch.where(pbc_repeated, lattice_coords % 1.0, lattice_coords)
 
     cartesian = torch.einsum("bi,bij->bj", frac_coords, cells_repeated)
     return torch.where(keep_in_place.unsqueeze(1), positions, cartesian).to(dtype)
