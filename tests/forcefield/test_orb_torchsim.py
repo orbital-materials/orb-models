@@ -4,6 +4,7 @@ pytest.importorskip("torch_sim", reason="torch_sim is required for these tests")
 
 import torch
 import torch_sim as ts
+from ase.build import bulk, fcc111, molecule
 from torch_sim.models.interface import validate_model_outputs
 from torch_sim.testing import (
     CONSISTENCY_SIMSTATES,
@@ -88,3 +89,30 @@ def test_direct_stress_enabled(direct_regressor, mptraj_10_systems_db):
     results = sim_model(sim_state)
     assert "stress" in results
     assert "forces" in results
+
+
+@pytest.mark.parametrize("edge_method", ["knn_scipy", "knn_alchemi"])
+def test_orb_torchsim_mixed_pbc_batch(edge_method, direct_regressor):
+    """Each system of a bulk + slab + molecule batch matches its single-system result."""
+    # 2 A of vacuum keeps the slab's z images within the 6 A radius, so the slab
+    # result depends on whether its z axis is treated as periodic
+    systems = [
+        bulk("Cu", "fcc", a=3.6, cubic=True),
+        fcc111("Cu", size=(2, 2, 3), vacuum=2.0),  # pbc (T, T, F)
+        molecule("H2O"),  # pbc (F, F, F)
+    ]
+    if ts.io.atoms_to_state(systems[:1], DEVICE, DTYPE).pbc.ndim == 1:
+        pytest.skip("installed torch-sim has no per-system pbc")
+    adapter = ForcefieldAtomsAdapter(6.0, 120)
+    sim_model = OrbTorchSimModel(direct_regressor, adapter, edge_method=edge_method, dtype=DTYPE)
+    batched = sim_model(ts.io.atoms_to_state(systems, DEVICE, DTYPE))
+
+    atom_offset = 0
+    for sys_idx, atoms in enumerate(systems):
+        single = sim_model(ts.io.atoms_to_state([atoms], DEVICE, DTYPE))
+        n_atoms = len(atoms)
+        torch.testing.assert_close(single["energy"], batched["energy"][sys_idx : sys_idx + 1])
+        torch.testing.assert_close(
+            single["forces"], batched["forces"][atom_offset : atom_offset + n_atoms]
+        )
+        atom_offset += n_atoms

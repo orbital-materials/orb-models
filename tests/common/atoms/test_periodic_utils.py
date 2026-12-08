@@ -3,7 +3,6 @@
 import ase
 import ase.io
 import numpy as np
-import pytest
 import torch
 
 from orb_models.common.atoms import featurization as feat
@@ -97,9 +96,6 @@ def test_batch_map_to_pbc_cell_pure_batch():
     )
 
 
-@pytest.mark.xfail(
-    reason="Mixed periodic and non-periodic systems are not yet supported for batch_map_to_pbc"
-)
 def test_batch_map_to_pbc_cell_mixed_batch():
     """Test a mixed batch where the first item is remapped and the other two are left alone."""
     position = torch.tensor([-0.5, 0.0, 0.0])

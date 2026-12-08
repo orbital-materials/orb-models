@@ -413,9 +413,9 @@ class ForcefieldAtomsAdapter(AbstractAtomsAdapter):
 
         positions = state.positions
         cell = state.row_vector_cell.contiguous()
-        pbc = torch.repeat_interleave(
-            cast(torch.Tensor, state.pbc).view(-1, 3), n_node.shape[0], dim=0
-        )
+        # torch-sim stores (n_systems, 3) per-system pbc, or one shared row before
+        # https://github.com/TorchSim/torch-sim/pull/594
+        pbc = cast(torch.Tensor, state.pbc).view(-1, 3).expand(n_node.shape[0], 3).contiguous()
         if wrap:
             positions = feat_utils.batch_map_to_pbc_cell(
                 positions=positions, cell=cell, pbc=pbc, n_node=n_node
