@@ -122,10 +122,6 @@ def batch_map_to_pbc_cell(
         n_node (torch.LongTensor): The number of atoms in each graph. Shape [num_batches]
     """
     is_periodic = torch.any(pbc, dim=1)
-    if not torch.all(is_periodic == is_periodic[0]):
-        # TODO: we should temporarily set the non-periodic cells to
-        # zero for the rest of the function to work appropriately
-        raise NotImplementedError("Mixed periodic and non-periodic systems are not yet supported")
     # exit early if non-periodic
     if not torch.any(is_periodic):
         return positions
@@ -141,6 +137,8 @@ def batch_map_to_pbc_cell(
     # because we need the PBCs to be non-singular.
     # Shape (batch_n_atoms,)
     null_pbc = cells_repeated.abs().sum(dim=[1, 2]) == 0
+    # Shape (batch_n_atoms,): atoms that stay in place (non-periodic system or null cell)
+    keep_in_place = null_pbc | torch.repeat_interleave(~is_periodic.expand_as(n_node), n_node)
     # Shape (3, 3)
     identity = torch.eye(3, dtype=torch.bool, device=cells_repeated.device)
     # Broadcast the identity to the elements of the batch that have a null pbc.
@@ -151,10 +149,12 @@ def batch_map_to_pbc_cell(
 
     # Shape (batch_n_atoms, 3)
     lattice_coords = torch.linalg.solve(pbc_nodes_masked.transpose(1, 2), positions)
-    frac_coords = lattice_coords % 1.0
+    # only wrap along periodic axes, e.g. not along the surface normal of a slab
+    pbc_repeated = torch.repeat_interleave(pbc.expand(n_node.shape[0], 3), n_node, dim=0)
+    frac_coords = torch.where(pbc_repeated, lattice_coords % 1.0, lattice_coords)
 
     cartesian = torch.einsum("bi,bij->bj", frac_coords, cells_repeated)
-    return torch.where(null_pbc.unsqueeze(1), positions, cartesian).to(dtype)
+    return torch.where(keep_in_place.unsqueeze(1), positions, cartesian).to(dtype)
 
 
 def rotation_from_generator(generator: torch.Tensor) -> torch.Tensor:

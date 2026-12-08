@@ -552,7 +552,7 @@ def compute_pbc_radius_graph(
     Args:
         positions (torch.Tensor): 3D positions of particles. Shape [num_particles, 3].
         cell (torch.Tensor): A 3x3 matrix where the lattice vectors are rows or columns.
-            NOTE: a cell with all zeros is treated as non-periodic. We do not support partially periodic systems.
+            NOTE: a cell with all zeros is treated as non-periodic.
         pbc (torch.Tensor): A boolean tensor of shape [3] indicating which directions are periodic.
         radius (Union[float, torch.tensor]): The radius within which to connect atoms.
         max_number_neighbors (int): The maximum number of neighbors for each particle.
@@ -637,6 +637,11 @@ def compute_pbc_radius_graph(
             )
         # supercell_positions: Shape (natoms, num_unit_cells, 3)
         # integer_offsets: Shape (num_unit_cells, 3)
+        if not bool(pbc.all()):
+            # partially periodic (e.g. slab): drop images along non-periodic axes
+            keep_images = (integer_offsets[:, ~pbc] == 0).all(dim=1)
+            supercell_positions = supercell_positions[:, keep_images]
+            integer_offsets = integer_offsets[keep_images]
 
         # NOTE: We need to reshape the supercell_positions to be flat, so we can use them
         # to build a nearest neighbor tree. The *way* in which they are flattened is important in
