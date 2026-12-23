@@ -290,9 +290,12 @@ def bucketed_mean_error(
             current_batch_n_node = segment_ops.aggregate_nodes(
                 mask.int(), batch_n_node, reduction="sum"
             )
-            error = segment_ops.aggregate_nodes(
+            graph_errors = segment_ops.aggregate_nodes(
                 current_errors, current_batch_n_node, reduction="mean"
-            ).mean()
+            )
+            # Graphs with no node in this bucket have no error to average, so
+            # they must not enter the mean across graphs as zeros.
+            error = graph_errors[current_batch_n_node > 0].mean()
         else:
             error = current_errors.mean()
 
