@@ -692,3 +692,75 @@ def test_max_num_neighbors_selects_nearest_batched(edge_method):
     sorted_distances_2 = torch.sort(central_2_distances).values
     expected_distances_2 = torch.tensor([0.5, 1.5, 2.5], dtype=torch.float32)
     torch.testing.assert_close(sorted_distances_2, expected_distances_2, atol=1e-5, rtol=1e-5)
+
+
+def test_shifts_to_cartesian_matches_float64_and_avoids_mm(monkeypatch):
+    """Shift-to-Cartesian conversion must avoid ``mm`` (TF32 on CUDA) and match float64."""
+    cell = torch.tensor(
+        [
+            [0.0, 1.805, 1.805],
+            [16.245, 3.61, 0.0],
+            [23.465, 19.855, 10.83],
+        ],
+        dtype=torch.float32,
+        requires_grad=True,
+    )
+    shifts = torch.tensor(
+        [
+            [0.0, 0.0, 0.0],
+            [-3.0, 2.0, -1.0],
+            [4.0, -3.0, 2.0],
+        ],
+        dtype=torch.float32,
+    )
+
+    def _forbid_mm(self, other):
+        raise AssertionError("shift conversion must not dispatch through Tensor.mm")
+
+    monkeypatch.setattr(torch.Tensor, "mm", _forbid_mm)
+
+    actual = graph_featurization._shifts_to_cartesian(shifts, cell)
+    expected = (shifts.double() @ cell.detach().double()).float()
+    torch.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-6)
+
+    actual.sum().backward()
+    expected_grad = shifts.detach().sum(dim=0, keepdim=True).T.expand(3, 3)
+    torch.testing.assert_close(cell.grad, expected_grad, atol=1e-5, rtol=1e-6)
+
+    # Also ensure supercell translation helpers do not hit Tensor.mm.
+    positions = torch.zeros((2, 3), dtype=torch.float32)
+    graph_featurization.find_minimal_supercell_translations(cell.detach(), cutoff=6.0)
+    graph_featurization.construct_minimal_supercell(positions, cell.detach(), cutoff=None)
+    large_cell = torch.eye(3, dtype=torch.float32) * 12.0
+    graph_featurization.construct_half_3x3x3_supercell(positions, large_cell)
+
+
+def test_single_structure_sheared_cell_alchemi_precision(monkeypatch):
+    """Single-structure knn_alchemi path stays close to float64 and avoids Tensor.mm."""
+    from ase.build import bulk, make_supercell
+
+    original_precision = torch.get_float32_matmul_precision()
+    torch.set_float32_matmul_precision("high")
+    try:
+        atoms = make_supercell(
+            bulk("Cu", "fcc", a=3.61, cubic=True),
+            [[1, 0, 0], [9, 2, 0], [13, 11, 6]],
+        )
+        atoms.rattle(0.05, seed=0)
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        adapter = ForcefieldAtomsAdapter(radius=6.0, max_num_neighbors=120)
+
+        def _forbid_mm(self, other):
+            raise AssertionError("compute_pbc_radius_graph must not call Tensor.mm")
+
+        monkeypatch.setattr(torch.Tensor, "mm", _forbid_mm)
+        g = adapter.from_ase_atoms(atoms, edge_method="knn_alchemi", device=device)
+
+        pos = g.node_features["positions"].double()
+        shifts = g.edge_features["unit_shifts"].double()
+        cell = g.system_features["cell"].reshape(3, 3).double()
+        reference = pos[g.receivers] - pos[g.senders] + shifts @ cell
+        max_err = (g.edge_features["vectors"].double() - reference).abs().max().item()
+        assert max_err < 1e-4
+    finally:
+        torch.set_float32_matmul_precision(original_precision)
