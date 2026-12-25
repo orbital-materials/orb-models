@@ -73,6 +73,15 @@ def _integer_lattice(
     return integer_offsets
 
 
+def _shifts_to_cartesian(shifts: torch.Tensor, cell: torch.Tensor) -> torch.Tensor:
+    """Convert lattice shifts (N, 3) to Cartesian vectors via elementwise multiply-sum.
+
+    Avoids cuBLAS ``mm`` so CUDA ``float32-high`` (TF32) does not truncate large
+    periodic shift vectors on sheared cells.
+    """
+    return (shifts.unsqueeze(-1) * cell.unsqueeze(0)).sum(dim=1)
+
+
 def find_minimal_supercell_translations(
     cell: torch.Tensor,
     cutoff: float | torch.Tensor,
@@ -124,7 +133,7 @@ def find_minimal_supercell_translations(
     # (2N+1, 3)
     integer_offsets = _integer_lattice(-N, N, cell.device, cell.dtype)
     # (2N+1, 3)
-    translations = integer_offsets.mm(cell)
+    translations = _shifts_to_cartesian(integer_offsets, cell)
     # (2N+1,)
     dist = translations.norm(dim=1)
     mask = dist <= cutoff + 1e-4
@@ -154,7 +163,7 @@ def find_minimal_supercell_translations(
     # (K, 3)
     unique_integer_offsets = torch.unique(all_integer_offsets, dim=0)
     # (K, 3)
-    unique_translations = unique_integer_offsets.mm(cell)
+    unique_translations = _shifts_to_cartesian(unique_integer_offsets, cell)
 
     return unique_translations, unique_integer_offsets
 
@@ -210,7 +219,7 @@ def construct_minimal_supercell(
     if cutoff is None:
         # construct a 3x3x3 supercell
         integer_offsets = _integer_lattice(-1, 1, device=cell.device, dtype=cell.dtype)
-        translations = integer_offsets.mm(cell)  # shape: (27, 3)
+        translations = _shifts_to_cartesian(integer_offsets, cell)  # shape: (27, 3)
     else:
         translations, integer_offsets = find_minimal_supercell_translations(cell, cutoff)
 
@@ -240,7 +249,7 @@ def construct_half_3x3x3_supercell(
 
     integer_offsets = torch.tensor(HALF_OFFSETS, device=positions.device, dtype=positions.dtype)
     # Map unit offsets to real-space translation vectors.
-    translations = integer_offsets.mm(cell)
+    translations = _shifts_to_cartesian(integer_offsets, cell)
 
     # broadcasted positions + translations
     n_offsets = len(integer_offsets)
@@ -617,7 +626,7 @@ def compute_pbc_radius_graph(
             neighbor_shift_matrix=neighbor_shift_matrix,
             fill_value=-1,
         )
-        cartesian_shifts = unit_shifts.to(cell.dtype).mm(cell)
+        cartesian_shifts = _shifts_to_cartesian(unit_shifts.to(cell.dtype), cell)
         senders, receivers = edges
         vectors = positions[receivers] - positions[senders] + cartesian_shifts
         edges = torch.stack((senders, receivers), dim=0)
